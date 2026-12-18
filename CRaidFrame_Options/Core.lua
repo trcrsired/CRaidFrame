@@ -1074,6 +1074,24 @@ function CRaidFrame_Options:OnInitialize()
 				type = "group",
 				args =
 				{
+					healer_hot_filter =
+					{
+						name = "Healer HoT filter (automatic)",
+						desc = "Show only important healer buffs/HoTs for your current specialization (for example Renewing Mist, Soothing Mist, Enveloping Mist for Mistweaver). Turn this off to show all player buffs. Custom Buffs filters override this preset.",
+						type = "toggle",
+						width = "full",
+						get = function()
+							return not CRaidFrame.db.profile.disable_healer_hot_filter
+						end,
+						set = function(_,val)
+							if val then
+								CRaidFrame.db.profile.disable_healer_hot_filter = nil
+							else
+								CRaidFrame.db.profile.disable_healer_hot_filter = true
+							end
+							update_crf()
+						end
+					},
 					reset =
 					{
 						name = RESET,
@@ -1096,6 +1114,7 @@ function CRaidFrame_Options:OnInitialize()
 						step = 1,
 						set = function(_,val)
 							CRaidFrame.db.profile.buffs = val
+							update_crf()
 						end,
 						get = function()
 							return CRaidFrame.db.profile.buffs
@@ -1110,6 +1129,7 @@ function CRaidFrame_Options:OnInitialize()
 						step = 1,
 						set = function(_,val)
 							CRaidFrame.db.profile.debuffs = val
+							update_crf()
 						end,
 						get = function()
 							return CRaidFrame.db.profile.debuffs
@@ -1124,6 +1144,7 @@ function CRaidFrame_Options:OnInitialize()
 						step = 1,
 						set = function(_,val)
 							CRaidFrame.db.profile.buffs = val
+							update_crf()
 						end,
 						get = function()
 							return CRaidFrame.db.profile.buffs
@@ -1138,6 +1159,7 @@ function CRaidFrame_Options:OnInitialize()
 						step = 1,
 						set = function(_,val)
 							CRaidFrame.db.profile.debuffs = val
+							update_crf()
 						end,
 						get = function()
 							return CRaidFrame.db.profile.debuffs
