@@ -1,4 +1,9 @@
 local CRaidFrame = LibStub("AceAddon-3.0"):GetAddon("CRaidFrame")
+local issecretvalue = issecretvalue or function() return false end
+local function is_secret(value)
+	return issecretvalue(value)
+end
+local C_UnitAuras_GetAuraDuration = C_UnitAuras and C_UnitAuras.GetAuraDuration
 local UnitExists = UnitExists
 local UnitClass = UnitClass
 local UnitHealth = UnitHealth
@@ -49,9 +54,22 @@ local UnitIsUnit = UnitIsUnit
 local UnitAura = CRaidFrame.UnitAura
 
 local function aura_onenter(self)
-	if self[2] then
-		GameTooltip_SetDefaultAnchor(GameTooltip, UIParent)
-		GameTooltip:SetUnitAura(self[2],self[3],self[4])
+	local unit, index, filter, instanceID, isDebuff = self[2], self[3], self[4], self[5], self[6]
+	if not unit then return end
+	GameTooltip_SetDefaultAnchor(GameTooltip, UIParent)
+	if not is_secret(instanceID) and instanceID then
+		if isDebuff then
+			if GameTooltip.SetUnitDebuffByAuraInstanceID then
+				GameTooltip:SetUnitDebuffByAuraInstanceID(unit, instanceID)
+				return
+			end
+		elseif GameTooltip.SetUnitBuffByAuraInstanceID then
+			GameTooltip:SetUnitBuffByAuraInstanceID(unit, instanceID)
+			return
+		end
+	end
+	if index and filter then
+		GameTooltip:SetUnitAura(unit, index, filter)
 	end
 end
 
@@ -209,109 +227,217 @@ local simple
 local harmfulfilter
 local helpfulfilter
 
+local aura_records = {}
+
+local function cooldown_from_aura_duration(cooldown, unit, auraInstanceID)
+	if not C_UnitAuras_GetAuraDuration or not cooldown.SetCooldownFromDurationObject or not auraInstanceID then
+		return false
+	end
+	local ok, duration = pcall(C_UnitAuras_GetAuraDuration, unit, auraInstanceID)
+	if not ok or not duration then return false end
+	return pcall(cooldown.SetCooldownFromDurationObject, cooldown, duration)
+end
+
+local function clear_aura_cooldown(cooldown)
+	if cooldown.Clear then
+		pcall(cooldown.Clear, cooldown)
+	else
+		pcall(cooldown.SetCooldown, cooldown, 0, 0)
+	end
+end
+
 local function update_auras(unit,tb,dispeldebuff)
-	wipe(aura_filters)
-	local require_sort = false
-	local aurai = 1
+	wipe(aura_records)
 	local filter
 	local isplayer
 	if dispeldebuff then
 		filter = harmfulfilter
 	else
 		filter = helpfulfilter
-		isplayer = UnitIsUnit(unit,"player")
+		local is_unit = UnitIsUnit(unit,"player")
+		if not is_secret(is_unit) then
+			isplayer = not not is_unit
+		end
 	end
+	local index = 1
 	while true do
-		local name, icon, count, dispelType, duration, expires, caster, isStealable, nameplateShowPersonal, spellID,canApplyAura, isBossDebuff = UnitAura(unit,aurai,filter)
-		if name then
-			if duration and expires and 0 <= duration then
-				if dispeldebuff then
-					local v = debuffs[spellID]
-					if df then
-						if v then
-							aura_filters[#aura_filters+1] = lshift(v,25) + aurai
-							require_sort = require_sort or v~=0
-						end
+		local aura = CRaidFrame.GetAuraDataByIndex(unit,index,filter)
+		if is_secret(aura) then break end
+		if not aura then break end
+		local icon = aura.icon
+		local duration = aura.duration
+		local expires = aura.expirationTime
+		local spellID = aura.spellId
+		local caster = aura.sourceUnit
+		local dispelType = aura.dispelName
+		local isBossDebuff = aura.isBossAura
+		local instanceID = aura.auraInstanceID
+		if is_secret(instanceID) then instanceID = nil end
+
+		local duration_secret = is_secret(duration)
+		local expires_secret = is_secret(expires)
+		local duration_num, expires_num
+		local active = true
+		if duration_secret or expires_secret then
+			active = true
+		else
+			duration_num, expires_num = duration, expires
+			if not duration or not expires then
+				active = false
+			elseif type(duration) == "number" and duration < 0 then
+				active = false
+			end
+		end
+
+		if active then
+			local spell_secret = is_secret(spellID)
+			local readable_spell = (not spell_secret) and spellID ~= nil
+			local include = false
+			local key = 63
+			local has_dispel = false
+			if not is_secret(dispelType) then
+				has_dispel = (dispelType ~= nil and dispelType ~= "")
+			end
+
+			if dispeldebuff then
+				if df then
+					if spell_secret or not readable_spell then
+						include = true
+						key = 63
 					else
-						if v ~= 0 then
-							local t = aurai
-							if v then
-								t = t + lshift(v,25)
-								require_sort = true
-							end
-							aura_filters[#aura_filters+1] = t
+						local v = debuffs[spellID]
+						if v ~= nil then
+							include = true
+							key = v
 						end
 					end
 				else
-					local v = buffs[spellID]
-					if bf then
-						if v then
-							local temp
-							if v == 0 then
-								temp = 2113929216 + aurai
-							else
-								temp = lshift(63-v,25) + aurai
-								require_sort = true
-							end
-							aura_filters[#aura_filters+1] = temp
-						end
+					if spell_secret or not readable_spell then
+						include = true
+						key = 63
 					else
-						if v ~= 0 and (isBossDebuff or (caster == "player" and (not isplayer or self_buff[spellID]))) then
-							local temp
-							if v then
-								temp = lshift(63-v,25) + aurai
-								require_sort = true
-							else
-								temp = 2113929216 + aurai
-							end
-							aura_filters[#aura_filters+1] = temp
-							self_buff[spellID] = true
+						local v = debuffs[spellID]
+						if v ~= 0 then
+							include = true
+							if v ~= nil then key = v else key = 63 end
 						end
 					end
 				end
-				
+			else
+				if bf then
+					if spell_secret or not readable_spell then
+						include = true
+						key = 63
+					else
+						local v = buffs[spellID]
+						if v ~= nil then
+							include = true
+							key = (v == 0 and 63 or 63 - v)
+						end
+					end
+				else
+					if spell_secret or not readable_spell then
+						include = true
+						key = 63
+					else
+						local v = buffs[spellID]
+						if v ~= 0 then
+							if v ~= nil then key = 63 - v else key = 63 end
+							local allowed = true
+							if not is_secret(isBossDebuff) and isBossDebuff then
+								allowed = true
+							elseif is_secret(caster) then
+								allowed = true
+							elseif caster ~= "player" then
+								allowed = false
+							elseif isplayer == false then
+								allowed = true
+							elseif isplayer == true then
+								allowed = self_buff and self_buff[spellID] and true or false
+							else
+								allowed = true
+							end
+							if allowed then
+								include = true
+								if self_buff then self_buff[spellID] = true end
+							end
+						end
+					end
+				end
 			end
-		else
-			break
+
+			if include then
+				aura_records[#aura_records+1] = {
+					index = index,
+					key = key or 63,
+					icon = icon,
+					duration = duration_num,
+					expires = expires_num,
+					duration_secret = duration_secret,
+					expires_secret = expires_secret,
+					instanceID = instanceID,
+					has_dispel = (dispeldebuff and has_dispel) and true or false,
+				}
+			end
 		end
-		aurai = aurai + 1
+		index = index + 1
 	end
-	if require_sort then
-		table_sort(aura_filters)
-	end
-	local sdbf
+
+	table_sort(aura_records, function(a,b)
+		if a.key == b.key then
+			return a.index < b.index
+		end
+		return a.key < b.key
+	end)
+
 	local n = #tb
-	local naura_filters = #aura_filters
-	if naura_filters < n then
-		n = naura_filters
+	if #aura_records < n then
+		n = #aura_records
 	end
 	local j = 1
+	local dispel_shown = false
 	for i=1,n do
-		local ai = band(aura_filters[i],33554431)
-		local name, icon, count, dispelType, duration, expires, caster, isStealable, nameplateShowPersonal, spellID,canApplyAura, isBossDebuff = UnitAura(unit,ai,filter)
+		local rec = aura_records[i]
 		local t
-		if dispeldebuff and dispelType and (not sdbf) then
+		if rec.has_dispel and dispeldebuff and not dispel_shown then
 			t = dispeldebuff
-			sdbf = spellID
+			dispel_shown = true
 		else
 			t = tb[j]
 			j = j + 1
 		end
-		t:SetCooldown(expires-duration,duration)
-		local t1 = t[1]
-		t1:SetTexture(icon)
-		t[2] = unit
-		t[3] = ai
-		t[4] = filter
-		t1:Show()
-		t:Show()
+		if t then
+			local set_by_duration = false
+			if rec.instanceID then
+				set_by_duration = cooldown_from_aura_duration(t, unit, rec.instanceID)
+			end
+			if not set_by_duration then
+				if not rec.duration_secret and not rec.expires_secret
+					and type(rec.duration) == "number" and type(rec.expires) == "number" then
+					pcall(t.SetCooldown, t, rec.expires - rec.duration, rec.duration)
+				else
+					clear_aura_cooldown(t)
+				end
+			end
+			local t1 = t[1]
+			if t1 then
+				pcall(t1.SetTexture, t1, rec.icon)
+				t1:Show()
+			end
+			t[2] = unit
+			t[3] = rec.index
+			t[4] = filter
+			t[5] = rec.instanceID
+			t[6] = dispeldebuff and true or false
+			t:Show()
+		end
 	end
 	for i=j,#tb do
 		local tbi = tb[i]
 		tbi:Hide()
 		tbi[1]:Hide()
 	end
-	if dispeldebuff and not sdbf then
+	if dispeldebuff and not dispel_shown then
 		dispeldebuff:Hide()
 		dispeldebuff[1]:Hide()
 	end
@@ -321,7 +447,8 @@ local function update(self,tag)
 	local unit = self:GetAttribute("unit")
 	self.unit = unit
 	local virtualframe = self[1]
-	if not UnitExists(unit) then
+	local exists = UnitExists(unit)
+	if not is_secret(exists) and not exists then
 		virtualframe:Hide()
 		return
 	end
@@ -330,22 +457,23 @@ local function update(self,tag)
 	local absorb_bar = self[4]
 	if tag < 1 then
 		local _,class = UnitClass(unit)
-		if class then
-			local color = CLASS_COLORS[class]
+		if is_secret(class) then class = nil end
+		local color = class and CLASS_COLORS[class]
+		if color then
 			local r,g,b = color.r,color.g,color.b
 			statusbar:SetStatusBarColor(r,g,b)
 			absorb_bar:SetStatusBarColor(r,g,b)
-		else
+		elseif class then
 			virtualframe:Hide()
 			return
+		else
+			statusbar:SetStatusBarColor(1,1,1)
+			absorb_bar:SetStatusBarColor(1,1,1)
 		end
-		if resource_bar_healer_only~=nil then
-			local roleishealer
-			if UnitGroupRolesAssigned then
-				roleishealer = UnitGroupRolesAssigned(unit) == "HEALER"
-			else
-				roleishealer = true
-			end
+		if resource_bar_healer_only ~= nil then
+			local role = UnitGroupRolesAssigned and UnitGroupRolesAssigned(unit)
+			if is_secret(role) then role = nil end
+			local roleishealer = (role == "HEALER")
 			if roleishealer then
 				if resource_bar_healer_only then
 					statusbar:SetPoint("TOPRIGHT",resourcebar,"TOPLEFT")
@@ -368,34 +496,63 @@ local function update(self,tag)
 		end
 	end
 	if tag == 4 or tag < 2 then
-		local in_different_phase
+		local in_different_phase = false
 		if UnitPhaseReason then
-			in_different_phase = UnitPhaseReason(unit)
+			local reason = UnitPhaseReason(unit)
+			if not is_secret(reason) and reason then
+				in_different_phase = true
+			end
 		end
+		local friendly = UnitIsFriend("player",unit)
+		if is_secret(friendly) then friendly = true end
+		local is_self = UnitIsUnit(unit,"player")
+		if is_secret(is_self) then is_self = false end
 		local alpha
-		if in_different_phase or not UnitIsFriend("player",unit) then
+		if in_different_phase or not friendly then
 			alpha = 0.1
-		-- y = -0.015x + 1.05
-		elseif UnitIsUnit(unit,"player") then
+		elseif is_self then
 			alpha = 0.9
 		elseif InCombatLockdown() then
-			if UnitInRange(unit) then
-				alpha = 0.9
-			elseif UnitIsVisible(unit) then
-				alpha = 0.5
-			else
-				alpha = 0.25
+			local in_range, checked_range = UnitInRange(unit)
+			if is_secret(in_range) or is_secret(checked_range) then
+				in_range = nil
 			end
-		elseif CheckInteractDistance(unit,3) then --10 yards -- most ranged aoe healing spells
-			alpha = 0.9
-		elseif CheckInteractDistance(unit,1) then -- 30 yards -- for spells like Essence Font
-			alpha = 0.78
-		elseif UnitInRange(unit) then -- 43 yards not strict any more
-			alpha = 0.65
-		elseif IsItemInRange(35278, unit) then -- 80 yards
-			alpha = 0.25
-		else -- too far away
-			alpha = 0.2
+			if in_range == true then
+				alpha = 0.9
+			else
+				local visible = UnitIsVisible(unit)
+				if is_secret(visible) then visible = nil end
+				if visible == true then
+					alpha = 0.5
+				else
+					alpha = 0.25
+				end
+			end
+		else
+			local d3 = CheckInteractDistance(unit,3)
+			if is_secret(d3) then d3 = nil end
+			local d1 = CheckInteractDistance(unit,1)
+			if is_secret(d1) then d1 = nil end
+			local in_range, checked_range = UnitInRange(unit)
+			if is_secret(in_range) or is_secret(checked_range) then
+				in_range = nil
+			end
+			local item_in_range
+			if IsItemInRange then
+				item_in_range = IsItemInRange(35278, unit)
+				if is_secret(item_in_range) then item_in_range = nil end
+			end
+			if d3 == true then
+				alpha = 0.9
+			elseif d1 == true then
+				alpha = 0.78
+			elseif in_range == true then
+				alpha = 0.65
+			elseif item_in_range == true then
+				alpha = 0.25
+			else
+				alpha = 0.2
+			end
 		end
 		if self:IsMouseOver() then
 			alpha = alpha + 0.1
@@ -404,10 +561,28 @@ local function update(self,tag)
 		resourcebar:SetAlpha(alpha)
 		absorb_bar:SetAlpha(alpha)
 		if tag < 2 then
+			local raw_healthmax = UnitHealthMax(unit)
+			local health = UnitHealth(unit)
+			local health_secret = is_secret(raw_healthmax) or is_secret(health)
+			local healthmax = raw_healthmax
+			if not health_secret and UnitGetTotalHealAbsorbs then
+				local heal_absorb = UnitGetTotalHealAbsorbs(unit)
+				if not is_secret(heal_absorb) and heal_absorb ~= nil then
+					healthmax = raw_healthmax + heal_absorb
+				end
+			end
+			local absorbs = UnitGetTotalAbsorbs and UnitGetTotalAbsorbs(unit)
+			local absorbs_secret = is_secret(absorbs)
+			if not absorbs_secret and absorbs == nil then absorbs = 0 end
+
 			local name = UnitName(unit)
+			if is_secret(name) then name = nil end
 			wipe(text_ctb)
 			local ghost = UnitIsGhost(unit)
-			local dead = ghost or UnitIsDead(unit)
+			if is_secret(ghost) then ghost = nil end
+			local dead = UnitIsDead(unit)
+			if is_secret(dead) then dead = nil end
+			if ghost == true then dead = true end
 			if name then
 				if dead then
 					text_ctb[#text_ctb+1] = "|cffff0000"
@@ -420,7 +595,8 @@ local function update(self,tag)
 			local role
 			if not simple then
 				if UnitGroupRolesAssigned then
-					role = UnitGroupRolesAssigned(unit)
+					local assigned_role = UnitGroupRolesAssigned(unit)
+					if not is_secret(assigned_role) then role = assigned_role end
 					if role then
 						if role == "TANK" then
 							text_ctb[#text_ctb+1] = "\n|T337497:16:16:0:0:64:64:0:19:22:41|t"
@@ -431,7 +607,8 @@ local function update(self,tag)
 						end
 					end
 				end
-				if UnitIsGroupLeader(unit) then
+				local group_leader = UnitIsGroupLeader(unit)
+				if not is_secret(group_leader) and group_leader then
 					if role then
 						text_ctb[#text_ctb+1] = ' '
 					else
@@ -441,15 +618,15 @@ local function update(self,tag)
 					text_ctb[#text_ctb+1] = "|T337497:16:16:0:0:64:64:0:19:1:20|t"
 				end
 				local raid_target_index = GetRaidTargetIndex(unit)
-				if raid_target_index then
+				if not is_secret(raid_target_index) and raid_target_index then
 					if role then
 						text_ctb[#text_ctb+1] = ' '
 					else
 						text_ctb[#text_ctb+1] = '\n'
 					end
-					text_ctb[#text_ctb+1]="|T"
-					text_ctb[#text_ctb+1]=137000+raid_target_index
-					text_ctb[#text_ctb+1]=":0|t"
+					text_ctb[#text_ctb+1] = "|T"
+					text_ctb[#text_ctb+1] = 137000 + raid_target_index
+					text_ctb[#text_ctb+1] = ":0|t"
 				end
 			end
 			if in_different_phase then
@@ -461,34 +638,36 @@ local function update(self,tag)
 				end
 				text_ctb[#text_ctb+1] = "|T446212:0:0:0:0:32:32:5:27:5:27|t"
 			end
-			if not UnitIsConnected(unit) then
+			local connected = UnitIsConnected(unit)
+			if is_secret(connected) then connected = nil end
+			if connected == false then
 				text_ctb[#text_ctb+1] = '\n'
 				text_ctb[#text_ctb+1] = PLAYER_OFFLINE
 			end
-			local healthmax = UnitHealthMax(unit)
-			if UnitGetTotalHealAbsorbs then
-				healthmax = healthmax + UnitGetTotalHealAbsorbs(unit)
-			end
-			local health = UnitHealth(unit)
-			local absorbs = UnitGetTotalAbsorbs and UnitGetTotalAbsorbs(unit) or 0
 			if not simple then
-				if dead then
-					if UnitHasIncomingResurrection(unit) then
+				if dead == true then
+					local incoming_res = UnitHasIncomingResurrection(unit)
+					if is_secret(incoming_res) then incoming_res = nil end
+					if incoming_res == true then
 						text_ctb[#text_ctb+1] = '\nRESCUE'
-					elseif ghost then
+					elseif ghost == true then
 						text_ctb[#text_ctb+1] = '\n'
 						text_ctb[#text_ctb+1] = GHOST
 					end
 				else
-					local incoming = UnitGetIncomingHeals(unit) or 0
-					if health < healthmax or 0 < incoming then
-						text_ctb[#text_ctb+1] = '\n'
-						text_ctb[#text_ctb+1] = math_floor(((incoming+health-healthmax)/(healthmax+absorbs))*100 + 0.5)
+					local incoming = UnitGetIncomingHeals and UnitGetIncomingHeals(unit)
+					local incoming_secret = is_secret(incoming)
+					if not incoming_secret and incoming == nil then incoming = 0 end
+					if not health_secret and not absorbs_secret and not incoming_secret and healthmax > 0 then
+						if health < healthmax or 0 < incoming then
+							text_ctb[#text_ctb+1] = '\n'
+							text_ctb[#text_ctb+1] = math_floor(((incoming+health-healthmax)/(healthmax+absorbs))*100 + 0.5)
+						end
 					end
 				end
 			end
 			local status = GetReadyCheckStatus(unit)
-			if status then
+			if not is_secret(status) and status then
 				if status == "notready" then
 					text_ctb[#text_ctb+1] = "\n|T136813:14|t"
 				elseif status == "ready" then
@@ -506,27 +685,44 @@ local function update(self,tag)
 			else
 				fontobj:SetFont(fontpath,fontsize)
 			end
-			statusbar:SetMinMaxValues(0,healthmax)
-			statusbar:SetValue(health)
-			if absorbs == 0 then
-				absorb_bar:Hide()
+			if health_secret then
+				pcall(statusbar.SetMinMaxValues, statusbar, 0, healthmax)
+				pcall(statusbar.SetValue, statusbar, health)
 			else
+				statusbar:SetMinMaxValues(0,healthmax)
+				statusbar:SetValue(health)
+			end
+			if not health_secret and not absorbs_secret and absorbs ~= 0 then
 				absorb_bar:SetValue(health+absorbs)
 				absorb_bar:SetMinMaxValues(0,healthmax)
 				local r,g,b = statusbar:GetStatusBarColor()
 				absorb_bar:SetStatusBarColor(1-r,1-g,1-b)
 				absorb_bar:Show()
+			else
+				absorb_bar:Hide()
 			end
 		end
 	end
 
 	if (tag < 1 or tag == 2) and resourcebar:IsShown() then
 		local powerType = UnitPowerType(unit)
-		if powerType then
-			local powercolor = PowerBarColor[powerType]
-			resourcebar:SetStatusBarColor(powercolor.r,powercolor.g,powercolor.b,powercolor.a)
-			resourcebar:SetMinMaxValues(0,UnitPowerMax(unit))
-			resourcebar:SetValue(UnitPower(unit))
+		local powerType_secret = is_secret(powerType)
+		if powerType_secret or powerType ~= nil then
+			if not powerType_secret then
+				local powercolor = PowerBarColor[powerType]
+				if powercolor then
+					resourcebar:SetStatusBarColor(powercolor.r,powercolor.g,powercolor.b,powercolor.a)
+				end
+			end
+			local powermax = UnitPowerMax(unit)
+			local power = UnitPower(unit)
+			if is_secret(powermax) or is_secret(power) then
+				pcall(resourcebar.SetMinMaxValues, resourcebar, 0, powermax)
+				pcall(resourcebar.SetValue, resourcebar, power)
+			else
+				resourcebar:SetMinMaxValues(0,powermax)
+				resourcebar:SetValue(power)
+			end
 		end
 	end
 	if tag == -1 or tag == 3 then
@@ -790,14 +986,15 @@ function CRaidFrame.Update()
 	end
 	crf_frame:SetMovable(profile.lock or false)
 	crf_frame:EnableMouse(profile.lock or false)
-	self_buff = profile.self_buff
 	if profile.resourcebar == nil then
 		resource_bar_healer_only = profile.vertical or false
 	else
 		resource_bar_healer_only = nil
 	end
-	buffs = profile[1]
-	debuffs = profile[2]
+	buffs = profile[1] or {}
+	debuffs = profile[2] or {}
+	self_buff = profile.self_buff or {}
+	profile.self_buff = self_buff
 	bf = profile.b
 	df = profile.d
 	crf_frame:Show()
@@ -816,14 +1013,7 @@ function CRaidFrame:OnEnable()
 		self:StopMovingOrSizing()
 		local left,bottom=self:GetLeft(),self:GetBottom()
 		local profile = CRaidFrame.db.profile
-		local rswidth,rsheight
-		if GetCurrentScaledResolution then
-		rswidth,rsheight=GetCurrentScaledResolution()
-		else
-		rswidth,rsheight = GetCVar("gxFullscreenResolution"):match("(%d+)x(%d+)")
-		rswidth = tonumber(rswidth)
-		rsheight = tonumber(rsheight)
-		end
+		local rswidth,rsheight = CRaidFrame.GetScreenSize()
 		local anchor = profile.anchor
 		if anchor == 1 then
 			bottom = rsheight - bottom

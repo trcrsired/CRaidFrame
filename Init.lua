@@ -1,5 +1,29 @@
 local CRaidFrame = LibStub("AceAddon-3.0"):NewAddon("CRaidFrame","AceConsole-3.0","AceEvent-3.0")
 
+local issecretvalue = issecretvalue or function() return false end
+local issecrettable = issecrettable or function() return false end
+local function is_secret(value)
+	return issecretvalue(value)
+end
+CRaidFrame.is_secret = is_secret
+CRaidFrame.issecrettable = issecrettable
+
+function CRaidFrame.GetScreenSize()
+	if GetCurrentScaledResolution then
+		local w,h = GetCurrentScaledResolution()
+		if w and h then return w,h end
+	end
+	local res = GetCVar and GetCVar("gxFullscreenResolution")
+	if res then
+		local w,h = res:match("(%d+)x(%d+)")
+		if w and h then return tonumber(w),tonumber(h) end
+	end
+	if GetScreenWidth and GetScreenHeight then
+		return GetScreenWidth(), GetScreenHeight()
+	end
+	return 1920,1080
+end
+
 local C_AddOns = C_AddOns
 if C_AddOns == nil then
 	C_AddOns = _G
@@ -109,36 +133,65 @@ function CRaidFrame:ADDON_LOADED(_,addonname)
 	end
 end
 
-local UnitAura = UnitAura
-if UnitAura then
-CRaidFrame.UnitAura = UnitAura
-else
+local C_UnitAuras_GetAuraDataByIndex = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
+local legacy_UnitAura = UnitAura
 
-local C_UnitAuras_GetAuraDataByIndex = C_UnitAuras.GetAuraDataByIndex
-local AuraUtil_UnpackAuraData = AuraUtil.UnpackAuraData
+local function is_nil_value(value)
+	if is_secret(value) then return false end
+	return value == nil
+end
 
-function CRaidFrame.UnitAura(...)
-	local auraData = C_UnitAuras_GetAuraDataByIndex(...)
-	if not auraData then
-		return
+function CRaidFrame.GetAuraDataByIndex(unit,index,filter)
+	if C_UnitAuras_GetAuraDataByIndex then
+		local ok, aura = pcall(C_UnitAuras_GetAuraDataByIndex, unit, index, filter)
+		if not ok then return nil end
+		if is_secret(aura) then return nil end
+		if not aura then return nil end
+		return aura
+	elseif legacy_UnitAura then
+		local ok, name, icon, count, debuffType, duration, expirationTime, source, isStealable, nameplateShowPersonal, spellId = pcall(legacy_UnitAura, unit, index, filter)
+		if not ok then return nil end
+		if is_nil_value(name) and is_nil_value(icon) and is_nil_value(spellId) then
+			return nil
+		end
+		return {
+			name = name,
+			icon = icon,
+			applications = count,
+			dispelName = debuffType,
+			duration = duration,
+			expirationTime = expirationTime,
+			sourceUnit = source,
+			isStealable = isStealable,
+			nameplateShowPersonal = nameplateShowPersonal,
+			spellId = spellId,
+		}
 	end
-	return AuraUtil_UnpackAuraData(auraData)
 end
 
+function CRaidFrame.UnitAura(unit,index,filter)
+	local aura = CRaidFrame.GetAuraDataByIndex(unit,index,filter)
+	if not aura then return end
+	return aura.name, aura.icon, aura.applications, aura.dispelName,
+		aura.duration, aura.expirationTime, aura.sourceUnit, aura.isStealable,
+		aura.nameplateShowPersonal, aura.spellId, aura.canApplyAura, aura.isBossAura,
+		aura.isFromPlayerOrPlayerPet, aura.nameplateShowAll, aura.timeMod
 end
 
-
-if GetSpellInfo then
-	CRaidFrame.GetSpellInfo = GetSpellInfo
-else
-	local C_Spell_GetSpellInfo = C_Spell.GetSpellInfo
-	function CRaidFrame.GetSpellInfo(...)
+local legacy_GetSpellInfo = GetSpellInfo
+local C_Spell_GetSpellInfo = C_Spell and C_Spell.GetSpellInfo
+function CRaidFrame.GetSpellInfo(...)
+	if C_Spell_GetSpellInfo then
 		local spellInfo = C_Spell_GetSpellInfo(...)
-		if spellInfo == nil then
+		if spellInfo == nil or issecrettable(spellInfo) then
 			return
 		end
+		local name = spellInfo.name
+		if is_secret(name) then return end
 		-- name, rank, icon, castTime, minRange, maxRange, spellID, originalIcon
-		return spellInfo.name, spellInfo.rank, spellInfo.iconID, spellInfo.castTime,
-			spellInfo.minRange, spellInfo.maxRange, spellInfo.maxRange, spellInfo.originalIconID
+		return name, spellInfo.rank, spellInfo.iconID, spellInfo.castTime,
+			spellInfo.minRange, spellInfo.maxRange, spellInfo.spellID, spellInfo.originalIconID
+	elseif legacy_GetSpellInfo then
+		return legacy_GetSpellInfo(...)
 	end
 end

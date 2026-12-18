@@ -5,15 +5,15 @@ local CRaidFrame_Options = AceAddon:NewAddon("CRaidFrame_Options")
 local L = LibStub("AceLocale-3.0"):GetLocale("CRaidFrame")
 local GetSpellInfo = CRaidFrame.GetSpellInfo
 
-local rswidth,rsheight
-
-if GetCurrentScaledResolution then
-rswidth,rsheight=GetCurrentScaledResolution()
-else
-rswidth,rsheight = GetCVar("gxFullscreenResolution"):match("(%d+)x(%d+)")
-rswidth = tonumber(rswidth)
-rsheight = tonumber(rsheight)
+local function get_spell_name(id)
+	local name = GetSpellInfo(id)
+	if name == nil or CRaidFrame.is_secret(name) then
+		return nil
+	end
+	return name
 end
+
+local rswidth,rsheight = CRaidFrame.GetScreenSize()
 
 local order = 0
 
@@ -102,7 +102,7 @@ function CRaidFrame_Options:OnInitialize()
 	{
 		name = function()
 			if aid then
-				return ID.."("..GetSpellInfo(aid)..")"
+				return ID.."("..(get_spell_name(aid) or tostring(aid))..")"
 			else
 				return ID
 			end
@@ -114,7 +114,7 @@ function CRaidFrame_Options:OnInitialize()
 				aid = nil
 			else
 				local a = tonumber(val)
-				if GetSpellInfo(a) then
+				if get_spell_name(a) then
 					aid = a
 				end
 			end
@@ -218,7 +218,7 @@ function CRaidFrame_Options:OnInitialize()
 						wipe(cct)
 						cct[#cct+1] = k
 						cct[#cct+1] = " ("
-						cct[#cct+1] = GetSpellInfo(k)
+						cct[#cct+1] = get_spell_name(k) or tostring(k)
 						cct[#cct+1] = ") "
 						cct[#cct+1] = v
 						generate[k] = table.concat(cct)
@@ -827,7 +827,7 @@ function CRaidFrame_Options:OnInitialize()
 									wipe(temp1_tb)
 									if val ~= "" then
 										val = tonumber(val)
-										local name = GetSpellInfo(val)
+										local name = get_spell_name(val)
 										if name then
 											temp1_tb.spellid = val
 											temp1_tb.spellname = name
@@ -1027,7 +1027,7 @@ function CRaidFrame_Options:OnInitialize()
 									wipe(temp1_tb)
 									if val ~= "" then
 										val = tonumber(val)
-										local name = GetSpellInfo(val)
+										local name = get_spell_name(val)
 										if name then
 											temp1_tb.cancel_aura_spellid = val
 											temp1_tb.cancel_aura_spellname = name
