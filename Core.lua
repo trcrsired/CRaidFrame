@@ -678,9 +678,9 @@ setup_aura_containers = function(frame, force)
 			buff_max = 0
 		end
 	elseif not profile.disable_healer_hot_filter then
-		local filter = CRaidFrame.GetHealerBuffFilter and CRaidFrame.GetHealerBuffFilter()
-		if filter then
-			buff_candidate = filter
+		local spell_ids = CRaidFrame.GetSpellIds and CRaidFrame.GetSpellIds()
+		if spell_ids then
+			buff_candidate = { includeSpellIDs = spell_ids }
 		end
 	end
 	-- Harmful-aura spell-ID candidate filters are rejected by the client on
