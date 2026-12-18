@@ -4,6 +4,7 @@ local function is_secret(value)
 	return issecretvalue(value)
 end
 local C_UnitAuras_GetAuraDuration = C_UnitAuras and C_UnitAuras.GetAuraDuration
+local setup_aura_containers
 local UnitExists = UnitExists
 local UnitClass = UnitClass
 local UnitHealth = UnitHealth
@@ -217,6 +218,9 @@ local function config_unitbutton(frame,secure)
 	mn = mn / 4
 	dispel:SetSize(mn,mn)
 	dispel[1]:SetAllPoints(dispel)
+	if setup_aura_containers then
+		setup_aura_containers(frame)
+	end
 	CRaidFrame:SendMessage("CRFCfg",frame,profile)
 end
 
@@ -443,15 +447,422 @@ local function update_auras(unit,tb,dispeldebuff)
 	end
 end
 
+local aura_container_available
+local aura_container_probe
+
+local function aura_containers_supported()
+	if aura_container_available ~= nil then
+		return aura_container_available
+	end
+	if InCombatLockdown() then
+		return nil
+	end
+	local ok, frame = pcall(CreateFrame, "AuraContainer", nil, UIParent, "CustomAuraContainerTemplate")
+	if ok and frame and type(frame.AddAuraGroup) == "function" then
+		aura_container_available = true
+		aura_container_probe = frame
+		pcall(frame.SetEnabled, frame, false)
+		pcall(frame.Hide, frame)
+		return true
+	end
+	aura_container_available = false
+	return false
+end
+
+local function profile_aura_filters(profile)
+	local helpful = "HELPFUL"
+	if profile.castablebuffsonly then
+		helpful = helpful .. "|RAID"
+	end
+	if not profile.notplayerbuffsonly then
+		helpful = helpful .. "|PLAYER"
+	end
+	local harmful = profile.dispellabledebuffsonly and "HARMFUL|RAID" or "HARMFUL"
+	return helpful, harmful
+end
+
+local function aura_candidate_set(list)
+	local set
+	for key in pairs(list or {}) do
+		local id = tonumber(key)
+		if id then
+			if not set then set = {} end
+			set[id] = true
+		end
+	end
+	return set
+end
+
+local function style_aura_button(button, icon_size, show_tooltip)
+	button:SetSize(icon_size, icon_size)
+	pcall(button.EnableMouse, button, true)
+
+	local icon = button:CreateTexture(nil, "ARTWORK")
+	icon:SetAllPoints()
+	icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	button:SetIcon(icon)
+
+	local cooldown = CreateFrame("Cooldown", nil, button, "CooldownFrameTemplate")
+	cooldown:SetAllPoints(icon)
+	cooldown:SetHideCountdownNumbers(true)
+	pcall(cooldown.SetDrawEdge, cooldown, false)
+	pcall(cooldown.SetDrawBling, cooldown, false)
+	button:SetDurationCooldown(cooldown)
+
+	local count = cooldown:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
+	count:SetPoint("BOTTOMRIGHT", 1, -1)
+	pcall(button.SetApplicationCount, button, count)
+
+	pcall(button.SetTooltipAnchorPoint, button, "ANCHOR_TOP", 0, 0)
+	pcall(button.SetHideTooltipInCombat, button, false)
+	pcall(button.SetMouseMotionEnabled, button, show_tooltip and true or false)
+	pcall(button.SetCancelAuraButtons, button, "RightButtonUp")
+	pcall(button.SetMouseClickEnabled, button, true)
+end
+
+local function initialize_aura_button(button, icon_size, show_tooltip)
+	local ok, err = xpcall(function()
+		style_aura_button(button, icon_size, show_tooltip)
+	end, function(e)
+		return e
+	end)
+	return ok, err
+end
+
+local function apply_container_flow(container, spec)
+	local anchor_util = _G.AnchorUtil
+	if container.SetFlowLayoutAnchorPoint and spec.flow_anchor then
+		pcall(container.SetFlowLayoutAnchorPoint, container, spec.flow_anchor)
+	end
+	if anchor_util then
+		local dirs = anchor_util.FlowDirection
+		local axes = anchor_util.FlowLayoutAxis
+		if container.SetFlowLayoutAxis and axes then
+			local axis = spec.flow_vertical and axes.Vertical or axes.Horizontal
+			if axis ~= nil then
+				pcall(container.SetFlowLayoutAxis, container, axis)
+			end
+		end
+		if container.SetFlowLayoutGrowthDirection and dirs then
+			local hdir = spec.flow_hdir == "LEFT" and dirs.Left or dirs.Right
+			local vdir = spec.flow_vdir == "UP" and dirs.Up or dirs.Down
+			if hdir ~= nil and vdir ~= nil then
+				pcall(container.SetFlowLayoutGrowthDirection, container, hdir, vdir)
+			end
+		end
+	end
+	if container.SetFlowLayoutPadding then
+		pcall(container.SetFlowLayoutPadding, container, 0, 0, 0, 0)
+	end
+	if container.SetFlowLayoutMaximumLineSize and spec.max_line then
+		pcall(container.SetFlowLayoutMaximumLineSize, container, spec.max_line)
+	end
+end
+
+local function create_aura_container(frame, spec, show_tooltip)
+	local statusbar = frame[2]
+	local container
+	local state = {
+		icon_size = spec.icon_size,
+		show_tooltip = show_tooltip,
+		buttons = {},
+	}
+	local options = {
+		maxFrameCount = spec.max_count,
+		initializeFrame = function(button)
+			state.buttons[#state.buttons+1] = button
+			initialize_aura_button(button, state.icon_size, state.show_tooltip)
+		end,
+		layout = {
+			elementWidth = spec.icon_size,
+			elementHeight = spec.icon_size,
+			elementSpacing = 0,
+			lineSpacing = 0,
+			groupSpacing = 0,
+			groupLineSpacing = 0,
+			layoutIndex = 1,
+		},
+	}
+	if spec.candidate then
+		options.candidateFilters = spec.candidate
+	end
+	local ok, err = pcall(function()
+		container = CreateFrame("AuraContainer", nil, statusbar, "CustomAuraContainerTemplate")
+		if not container or type(container.AddAuraGroup) ~= "function" then
+			error("AuraContainer unsupported")
+		end
+		container:SetFrameLevel(statusbar:GetFrameLevel() + 1)
+		pcall(container.SetEditModePreviewEnabled, container, false)
+		container:SetUnit(frame.crf_aura_unit or "")
+		apply_container_flow(container, spec)
+		container:AddAuraGroup(spec.group, spec.filter, options)
+		container:SetAuraGroupMaxFrameCount(spec.group, spec.max_count)
+		container:SetEnabled(true)
+	end)
+	if not ok or not container then
+		if container then
+			pcall(container.SetEnabled, container, false)
+			pcall(container.Hide, container)
+		end
+		if CRaidFrame and CRaidFrame.Print then
+			CRaidFrame:Print("AuraContainer setup error:", tostring(err))
+		end
+		return nil
+	end
+	return container, state
+end
+
+local function disable_aura_container(desc)
+	if desc and desc.container then
+		pcall(desc.container.SetEnabled, desc.container, false)
+		pcall(desc.container.Hide, desc.container)
+		pcall(desc.container.ClearAllPoints, desc.container)
+		desc.container = nil
+	end
+end
+
+local function hide_manual_aura_frames(frame)
+	local buffs_tb, debuffs_tb, dispel = frame[6], frame[7], frame[8]
+	if buffs_tb then
+		for i=1,#buffs_tb do
+			buffs_tb[i]:Hide()
+			buffs_tb[i][1]:Hide()
+		end
+	end
+	if debuffs_tb then
+		for i=1,#debuffs_tb do
+			debuffs_tb[i]:Hide()
+			debuffs_tb[i][1]:Hide()
+		end
+	end
+	if dispel then
+		dispel:Hide()
+		if dispel[1] then dispel[1]:Hide() end
+	end
+end
+
+setup_aura_containers = function(frame, force)
+	local profile = CRaidFrame.db.profile
+	if not profile or InCombatLockdown() then
+		return false
+	end
+	if aura_containers_supported() ~= true then
+		return false
+	end
+
+	local statusbar = frame[2]
+	if not statusbar then return false end
+
+	local width = profile.width or statusbar:GetWidth()
+	local height = profile.height or statusbar:GetHeight()
+	if not width or width <= 0 then width = 70 end
+	if not height or height <= 0 then height = 60 end
+	local vertical = profile.vertical
+	local buff_count = profile.buffs or 5
+	local debuff_count = profile.debuffs or 5
+	if buff_count < 1 then buff_count = 1 end
+	if debuff_count < 1 then debuff_count = 1 end
+
+	local buff_icon_size = (vertical and (height / buff_count)) or (width / buff_count)
+	local debuff_icon_size = (vertical and (height / debuff_count)) or (width / debuff_count)
+	if buff_icon_size <= 0 then buff_icon_size = 1 end
+	if debuff_icon_size <= 0 then debuff_icon_size = 1 end
+
+	local helpful, harmful = profile_aura_filters(profile)
+	local buff_candidate, buff_max = nil, buff_count
+	if profile.b then
+		local set = aura_candidate_set(profile[1])
+		if set then
+			buff_candidate = { includeSpellIDs = set }
+		else
+			buff_max = 0
+		end
+	end
+	-- Harmful-aura spell-ID candidate filters are rejected by the client on
+	-- assistable units (party/raid members). Ignore the custom debuff whitelist
+	-- on those frames rather than hiding every debuff; keep the empty-list case
+	-- hidden because the user explicitly enabled the custom list with no spells.
+	local debuff_candidate, debuff_max = nil, debuff_count
+	if profile.d then
+		local set = aura_candidate_set(profile[2])
+		if not set then
+			debuff_max = 0
+		end
+	end
+
+	local dispel_size = width
+	if height < dispel_size then dispel_size = height end
+	dispel_size = dispel_size / 4
+	if dispel_size <= 0 then dispel_size = 1 end
+
+	local specs = {}
+	if vertical then
+		specs[#specs+1] = {
+			key = "buffs", group = "buffs", filter = helpful, candidate = buff_candidate,
+			max_count = buff_max, icon_size = buff_icon_size, width = buff_icon_size, height = height,
+			point = "TOPLEFT", relative_point = "TOPLEFT", x = 0, y = 0,
+			flow_anchor = "TOPLEFT", flow_vertical = true, flow_hdir = "RIGHT", flow_vdir = "DOWN",
+			max_line = height,
+		}
+		specs[#specs+1] = {
+			key = "debuffs", group = "debuffs", filter = harmful, candidate = debuff_candidate,
+			max_count = debuff_max, icon_size = debuff_icon_size, width = debuff_icon_size, height = height,
+			point = "TOPRIGHT", relative_point = "TOPRIGHT", x = 0, y = 0,
+			flow_anchor = "TOPRIGHT", flow_vertical = true, flow_hdir = "LEFT", flow_vdir = "DOWN",
+			max_line = height,
+		}
+		specs[#specs+1] = {
+			key = "dispel", group = "dispel", filter = "HARMFUL|RAID",
+			max_count = 1, icon_size = dispel_size, width = dispel_size, height = dispel_size,
+			point = "BOTTOM", relative_point = "BOTTOM", x = 0, y = 0,
+			flow_anchor = "TOPLEFT", flow_vertical = false, flow_hdir = "RIGHT", flow_vdir = "DOWN",
+			max_line = dispel_size,
+		}
+	else
+		specs[#specs+1] = {
+			key = "buffs", group = "buffs", filter = helpful, candidate = buff_candidate,
+			max_count = buff_max, icon_size = buff_icon_size, width = width, height = buff_icon_size,
+			point = "TOPLEFT", relative_point = "TOPLEFT", x = 0, y = 0,
+			flow_anchor = "TOPLEFT", flow_vertical = false, flow_hdir = "RIGHT", flow_vdir = "DOWN",
+			max_line = width,
+		}
+		specs[#specs+1] = {
+			key = "debuffs", group = "debuffs", filter = harmful, candidate = debuff_candidate,
+			max_count = debuff_max, icon_size = debuff_icon_size, width = width, height = debuff_icon_size,
+			point = "BOTTOMLEFT", relative_point = "BOTTOMLEFT", x = 0, y = 0,
+			flow_anchor = "BOTTOMLEFT", flow_vertical = false, flow_hdir = "RIGHT", flow_vdir = "UP",
+			max_line = width,
+		}
+		specs[#specs+1] = {
+			key = "dispel", group = "dispel", filter = "HARMFUL|RAID",
+			max_count = 1, icon_size = dispel_size, width = dispel_size, height = dispel_size,
+			point = "RIGHT", relative_point = "RIGHT", x = 0, y = 0,
+			flow_anchor = "TOPLEFT", flow_vertical = false, flow_hdir = "RIGHT", flow_vdir = "DOWN",
+			max_line = dispel_size,
+		}
+	end
+
+	local show_tooltip = not profile.tooltip
+	frame.crf_aura = frame.crf_aura or {}
+	local all_ok = true
+	for _, spec in ipairs(specs) do
+		local desc = frame.crf_aura[spec.key]
+		if (not desc) or (not desc.container) then
+			if desc then
+				disable_aura_container(desc)
+			end
+			local container, state = create_aura_container(frame, spec, show_tooltip)
+			if container then
+				desc = {
+					container = container,
+					state = state,
+					group = spec.group,
+					icon_size = spec.icon_size,
+					show_tooltip = show_tooltip,
+					filter = spec.filter,
+					candidate = spec.candidate,
+					max_count = spec.max_count,
+					layout = nil,
+				}
+				frame.crf_aura[spec.key] = desc
+			else
+				all_ok = false
+			end
+		end
+		if desc and desc.container then
+			local container = desc.container
+			local state = desc.state
+			if state and math.abs((state.icon_size or 0) - spec.icon_size) > 0.001 then
+				state.icon_size = spec.icon_size
+				for i=1,#state.buttons do
+					pcall(state.buttons[i].SetSize, state.buttons[i], spec.icon_size, spec.icon_size)
+				end
+			end
+			if state and state.show_tooltip ~= show_tooltip then
+				state.show_tooltip = show_tooltip
+				for i=1,#state.buttons do
+					pcall(state.buttons[i].SetMouseMotionEnabled, state.buttons[i], show_tooltip and true or false)
+				end
+			end
+			desc.icon_size = spec.icon_size
+			desc.show_tooltip = show_tooltip
+			if desc.filter ~= spec.filter then
+				pcall(container.SetAuraGroupFilterString, container, spec.group, spec.filter)
+				desc.filter = spec.filter
+			end
+			if force or desc.candidate ~= spec.candidate then
+				pcall(container.SetAuraGroupCandidateFilters, container, spec.group, spec.candidate)
+				desc.candidate = spec.candidate
+			end
+			if desc.max_count ~= spec.max_count or force then
+				pcall(container.SetAuraGroupMaxFrameCount, container, spec.group, spec.max_count)
+				desc.max_count = spec.max_count
+			end
+			local layout = {
+				elementWidth = spec.icon_size,
+				elementHeight = spec.icon_size,
+				elementSpacing = 0,
+				lineSpacing = 0,
+				groupSpacing = 0,
+				groupLineSpacing = 0,
+				layoutIndex = 1,
+			}
+			pcall(container.SetAuraGroupLayout, container, spec.group, layout)
+			apply_container_flow(container, spec)
+			pcall(container.ClearAllPoints, container)
+			pcall(container.SetPoint, container, spec.point, statusbar, spec.relative_point, spec.x, spec.y)
+			pcall(container.SetSize, container, spec.width, spec.height)
+			pcall(container.Show, container)
+		end
+	end
+
+	if not (frame.crf_aura.buffs and frame.crf_aura.debuffs) then
+		for _, desc in pairs(frame.crf_aura) do
+			disable_aura_container(desc)
+		end
+		frame.crf_aura = nil
+		return false
+	end
+	hide_manual_aura_frames(frame)
+	return true
+end
+
+local function sync_aura_container_unit(frame, unit)
+	local descs = frame.crf_aura
+	if not descs then return false end
+	for _, desc in pairs(descs) do
+		local container = desc.container
+		if container then
+			if frame.crf_aura_unit ~= unit then
+				pcall(container.SetUnit, container, unit or "")
+			end
+			if unit then
+				pcall(container.Show, container)
+			else
+				pcall(container.Hide, container)
+			end
+		end
+	end
+	frame.crf_aura_unit = unit
+	return true
+end
+
 local function update(self,tag)
 	local unit = self:GetAttribute("unit")
 	self.unit = unit
 	local virtualframe = self[1]
 	local exists = UnitExists(unit)
 	if not is_secret(exists) and not exists then
+		if self.crf_aura then
+			sync_aura_container_unit(self, nil)
+		end
 		virtualframe:Hide()
 		return
 	end
+	if not self.crf_aura and not InCombatLockdown() and setup_aura_containers then
+		pcall(setup_aura_containers, self, true)
+	end
+	local has_aura_containers = sync_aura_container_unit(self, unit)
 	local statusbar = self[2]
 	local resourcebar = self[3]
 	local absorb_bar = self[4]
@@ -725,7 +1136,7 @@ local function update(self,tag)
 			end
 		end
 	end
-	if tag == -1 or tag == 3 then
+	if (tag == -1 or tag == 3) and not has_aura_containers then
 		update_auras(unit,self[6])
 		update_auras(unit,self[7],self[8])
 	end
