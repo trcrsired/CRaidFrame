@@ -469,49 +469,6 @@ local function aura_containers_supported()
 	return false
 end
 
--- Blizzard's list of non-secret healer buffs/HoTs (Midnight). Used as a
--- default display filter for healer specializations so raid frames show the
--- HoTs a healer actually tracks instead of every player-cast buff.
-local HEALER_HOT_PRESETS = {
-	[1468] = { [355941]=true, [363502]=true, [364343]=true, [366155]=true, [367364]=true, [373267]=true, [376788]=true }, -- Preservation Evoker
-	[105] = { [774]=true, [8936]=true, [33763]=true, [48438]=true, [155777]=true }, -- Restoration Druid
-	[256] = { [17]=true, [194384]=true, [1253593]=true }, -- Discipline Priest
-	[257] = { [139]=true, [41635]=true, [77489]=true }, -- Holy Priest
-	[270] = { [115175]=true, [119611]=true, [124682]=true, [450769]=true }, -- Mistweaver Monk
-	[264] = { [974]=true, [383648]=true, [61295]=true }, -- Restoration Shaman
-	[65] = { [53563]=true, [156322]=true, [156910]=true, [1244893]=true }, -- Holy Paladin
-}
-
-local function get_current_spec_id()
-	local info = C_SpecializationInfo
-	local index
-	if info and info.GetSpecialization then
-		local ok, value = pcall(info.GetSpecialization)
-		if ok then index = value end
-	elseif GetSpecialization then
-		local ok, value = pcall(GetSpecialization)
-		if ok then index = value end
-	end
-	if not index then return nil end
-	local spec_id
-	if info and info.GetSpecializationInfo then
-		local ok, value = pcall(info.GetSpecializationInfo, index)
-		if ok then spec_id = value end
-	elseif GetSpecializationInfo then
-		local ok, value = pcall(GetSpecializationInfo, index)
-		if ok then spec_id = value end
-	end
-	return spec_id
-end
-
-local function copy_spell_set(source)
-	local set = {}
-	for id in pairs(source) do
-		set[id] = true
-	end
-	return set
-end
-
 local function profile_aura_filters(profile)
 	local helpful = "HELPFUL"
 	if profile.castablebuffsonly then
@@ -721,10 +678,9 @@ setup_aura_containers = function(frame, force)
 			buff_max = 0
 		end
 	elseif not profile.disable_healer_hot_filter then
-		local spec_id = get_current_spec_id()
-		local preset = spec_id and HEALER_HOT_PRESETS[spec_id]
-		if preset then
-			buff_candidate = { includeSpellIDs = copy_spell_set(preset) }
+		local filter = CRaidFrame.GetHealerBuffFilter and CRaidFrame.GetHealerBuffFilter()
+		if filter then
+			buff_candidate = filter
 		end
 	end
 	-- Harmful-aura spell-ID candidate filters are rejected by the client on
