@@ -1,3 +1,4 @@
+-- CurseForge release build trigger
 local CRaidFrame = LibStub("AceAddon-3.0"):NewAddon("CRaidFrame","AceConsole-3.0","AceEvent-3.0")
 
 local issecretvalue = issecretvalue or function() return false end
