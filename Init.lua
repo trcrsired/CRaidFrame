@@ -122,6 +122,7 @@ function CRaidFrame:OnInitialize()
 			left = 0,
 			width = 70,
 			height = 60,
+			show_solo = false,
 			refresh_rate = 0.05,
 			font_size = 12,
 			resourcebar_length = 10,
