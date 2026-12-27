@@ -924,6 +924,10 @@ local function update(self,tag)
 		local is_self = UnitIsUnit(unit,"player")
 		if is_secret(is_self) then is_self = false end
 		local alpha
+		local use_secret_alpha = false
+		local secret_range_bool
+		local secret_alpha_in_range
+		local secret_alpha_out_of_range
 		if in_different_phase or not friendly then
 			alpha = 0.1
 		elseif is_self then
@@ -931,9 +935,16 @@ local function update(self,tag)
 		elseif InCombatLockdown() then
 			local in_range, checked_range = UnitInRange(unit)
 			if is_secret(in_range) or is_secret(checked_range) then
-				in_range = nil
-			end
-			if in_range == true then
+				-- UnitInRange always returns secret booleans to tainted callers in
+				-- 12.2+. Apply them directly to alpha with SetAlphaFromBoolean.
+				local visible = UnitIsVisible(unit)
+				if is_secret(visible) then visible = nil end
+				local mouse_bonus = self:IsMouseOver() and 0.1 or 0
+				use_secret_alpha = true
+				secret_range_bool = in_range
+				secret_alpha_in_range = 0.9 + mouse_bonus
+				secret_alpha_out_of_range = (visible == true and 0.5 or 0.25) + mouse_bonus
+			elseif in_range == true then
 				alpha = 0.9
 			else
 				local visible = UnitIsVisible(unit)
@@ -950,7 +961,9 @@ local function update(self,tag)
 			local d1 = CheckInteractDistance(unit,1)
 			if is_secret(d1) then d1 = nil end
 			local in_range, checked_range = UnitInRange(unit)
-			if is_secret(in_range) or is_secret(checked_range) then
+			local raw_in_range = in_range
+			local range_is_secret = is_secret(in_range) or is_secret(checked_range)
+			if range_is_secret then
 				in_range = nil
 			end
 			local item_in_range
@@ -962,6 +975,12 @@ local function update(self,tag)
 				alpha = 0.9
 			elseif d1 == true then
 				alpha = 0.78
+			elseif range_is_secret then
+				local mouse_bonus = self:IsMouseOver() and 0.1 or 0
+				use_secret_alpha = true
+				secret_range_bool = raw_in_range
+				secret_alpha_in_range = 0.65 + mouse_bonus
+				secret_alpha_out_of_range = (item_in_range == true and 0.25 or 0.2) + mouse_bonus
 			elseif in_range == true then
 				alpha = 0.65
 			elseif item_in_range == true then
@@ -970,12 +989,20 @@ local function update(self,tag)
 				alpha = 0.2
 			end
 		end
-		if self:IsMouseOver() then
-			alpha = alpha + 0.1
+		if use_secret_alpha and statusbar.SetAlphaFromBoolean then
+			statusbar:SetAlphaFromBoolean(secret_range_bool, secret_alpha_in_range, secret_alpha_out_of_range)
+			resourcebar:SetAlphaFromBoolean(secret_range_bool, secret_alpha_in_range, secret_alpha_out_of_range)
+			absorb_bar:SetAlphaFromBoolean(secret_range_bool, secret_alpha_in_range, secret_alpha_out_of_range)
+		else
+			if use_secret_alpha then
+				alpha = secret_alpha_out_of_range
+			elseif self:IsMouseOver() then
+				alpha = alpha + 0.1
+			end
+			statusbar:SetAlpha(alpha)
+			resourcebar:SetAlpha(alpha)
+			absorb_bar:SetAlpha(alpha)
 		end
-		statusbar:SetAlpha(alpha)
-		resourcebar:SetAlpha(alpha)
-		absorb_bar:SetAlpha(alpha)
 		if tag < 2 then
 			local raw_healthmax = UnitHealthMax(unit)
 			local health = UnitHealth(unit)
