@@ -4,9 +4,7 @@
 ## Dependencies: CRaidFrame
 ## LoadOnDemand: 1
 ## X-CRF-MESSAGE: CRF_ChatCommand
+## OptionalDeps: Ace3, AceGUI-3.0-SharedMediaWidgets
 
-#@no-lib-strip@
-Libs\AceGUI-3.0-SharedMediaWidgets\widget.xml
-#@end-no-lib-strip@
-locale\locale.xml
+locale\locale.lua
 Core.lua

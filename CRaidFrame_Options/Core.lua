@@ -2,7 +2,7 @@ local AceAddon = LibStub("AceAddon-3.0")
 
 local CRaidFrame = AceAddon:GetAddon("CRaidFrame")
 local CRaidFrame_Options = AceAddon:NewAddon("CRaidFrame_Options")
-local L = LibStub("AceLocale-3.0"):GetLocale("CRaidFrame")
+local L = CRaidFrame_Locale
 local GetSpellInfo = CRaidFrame.GetSpellInfo
 
 local function get_spell_name(id)
